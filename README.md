@@ -49,7 +49,7 @@ To run the API locally:
 python -m uvicorn api:app --reload
 ```
 
-FastAPI's interactive documentation is available at `http://127.0.0.1:8000/docs`. `POST /api/review` returns a static AI review and stores the optional question and response in conversation history, not the submitted code or error text. The conversation ID is returned in the `X-Conversation-ID` response header for use with `GET /api/history/{conversation_id}`. Rate limits return `429`; credential, timeout, and malformed-response failures return safe `503` messages; history save failures return a safe error instead of claiming the exchange was saved.
+The Streamlit page displays the review, manual-verification reminder, related local keyword matches, and current saved conversation history. FastAPI's interactive documentation is available at `http://127.0.0.1:8000/docs`. `POST /api/review` returns a static AI review and stores the optional question and response in conversation history, not the submitted code or error text. The conversation ID is returned in the `X-Conversation-ID` response header for use with `GET /api/history/{conversation_id}`. Rate limits return `429`; credential, timeout, and malformed-response failures return safe `503` messages; history save failures return a safe error instead of claiming the exchange was saved.
 
 ## Security and Privacy
 

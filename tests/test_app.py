@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 import unittest
@@ -66,18 +67,77 @@ class StreamlitReviewTests(unittest.TestCase):
     def test_successful_review_confirms_history_only_after_save(self):
         app = AppTest.from_file(str(self.app_path)).run()
         app.text_area[0].set_value("print('hello')")
+        spinner_messages = []
+
+        @contextmanager
+        def capture_spinner(message):
+            spinner_messages.append(message)
+            yield
+
         with patch(
+            "streamlit.spinner",
+            side_effect=capture_spinner,
+        ), patch(
             "backend.review_submission",
             return_value={"success": True, "review": "The review is complete."},
+        ), patch(
+            "backend.retrieve_relevant_passages",
+            return_value=[
+                {
+                    "source": "debugging_checklist.md",
+                    "excerpt": "Check the relevant call sites.",
+                    "score": 2,
+                }
+            ],
         ), patch(
             "backend.save_conversation_exchange",
             return_value={
                 "conversation_id": "test-conversation-id",
                 "messages": [],
             },
-        ) as save_history:
+        ) as save_history, patch(
+            "backend.load_conversation_history",
+            return_value={
+                "success": True,
+                "messages": [
+                    {
+                        "id": 1,
+                        "conversation_id": "test-conversation-id",
+                        "role": "user",
+                        "content": "Code review request",
+                        "created_at": "2026-01-01T00:00:00+00:00",
+                    },
+                    {
+                        "id": 2,
+                        "conversation_id": "test-conversation-id",
+                        "role": "assistant",
+                        "content": "The review is complete.",
+                        "created_at": "2026-01-01T00:00:01+00:00",
+                    },
+                ],
+            },
+        ) as load_history:
             app.button[0].click().run()
 
+        self.assertIn(
+            "Likely cause and correction",
+            [item.value for item in app.subheader],
+        )
+        self.assertIn("Verification", [item.value for item in app.subheader])
+        self.assertIn("Sources", [item.value for item in app.subheader])
+        self.assertIn(
+            "Current conversation history",
+            [item.value for item in app.subheader],
+        )
+        self.assertIn(
+            "Check the relevant call sites.",
+            [item.value for item in app.markdown],
+        )
+        self.assertIn("Code review request", [item.value for item in app.markdown])
+        self.assertEqual(
+            spinner_messages,
+            ["Reviewing code...", "Saving conversation history..."],
+        )
         self.assertIn(
             "Review completed and saved to conversation history.",
             [item.value for item in app.success],
@@ -91,6 +151,7 @@ class StreamlitReviewTests(unittest.TestCase):
             "The review is complete.",
             conversation_id=None,
         )
+        load_history.assert_called_once_with("test-conversation-id")
 
     def test_successful_review_is_shown_when_history_save_fails(self):
         app = AppTest.from_file(str(self.app_path)).run()
@@ -99,6 +160,9 @@ class StreamlitReviewTests(unittest.TestCase):
         with patch(
             "backend.review_submission",
             return_value={"success": True, "review": "The review is complete."},
+        ), patch(
+            "backend.retrieve_relevant_passages",
+            return_value=[],
         ), patch(
             "backend.save_conversation_exchange",
             side_effect=sqlite3.OperationalError("private database details"),

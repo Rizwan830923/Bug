@@ -28,7 +28,8 @@ if submitted:
         st.error("Please paste Python code before submitting.")
     else:
         try:
-            result = backend.review_submission(code, error_message, question)
+            with st.spinner("Reviewing code..."):
+                result = backend.review_submission(code, error_message, question)
         except ValueError as error:
             st.error(str(error))
         except ai.AIConfigurationError:
@@ -42,15 +43,41 @@ if submitted:
         except (ai.AIServiceError, OpenAIError):
             st.error("AI review is temporarily unavailable.")
         else:
-            st.subheader("Review")
+            st.subheader("Likely cause and correction")
             st.write(result["review"])
+            st.subheader("Verification")
+            st.info(
+                "Review the suggestion and manually test relevant cases. "
+                "BUG HUNTER does not run submitted code."
+            )
+
+            st.subheader("Sources")
+            try:
+                sources = backend.retrieve_relevant_passages(
+                    " ".join((code, error_message, question))
+                )
+            except (OSError, UnicodeError):
+                st.warning("Local reference sources could not be loaded.")
+            else:
+                st.caption(
+                    "Related local guidance selected by keyword; these passages "
+                    "are not claimed as proof of the AI review."
+                )
+                if sources:
+                    for source in sources:
+                        st.markdown(f"**{source['source']}**")
+                        st.write(source["excerpt"])
+                else:
+                    st.info("No matching local references were found.")
+
             user_message = question.strip() or "Code review request"
             try:
-                history = backend.save_conversation_exchange(
-                    user_message,
-                    result["review"],
-                    conversation_id=st.session_state.get("conversation_id"),
-                )
+                with st.spinner("Saving conversation history..."):
+                    history = backend.save_conversation_exchange(
+                        user_message,
+                        result["review"],
+                        conversation_id=st.session_state.get("conversation_id"),
+                    )
             except (OSError, sqlite3.Error):
                 st.warning(
                     "Review completed, but conversation history could not be saved."
@@ -58,6 +85,21 @@ if submitted:
             else:
                 st.session_state["conversation_id"] = history["conversation_id"]
                 st.success("Review completed and saved to conversation history.")
-                st.caption(
-                    f"Conversation ID: {history['conversation_id']}"
-                )
+                st.caption(f"Conversation ID: {history['conversation_id']}")
+
+st.subheader("Current conversation history")
+conversation_id = st.session_state.get("conversation_id")
+if conversation_id is None:
+    st.info("No saved conversation yet. Submit a review to start one.")
+else:
+    try:
+        history = backend.load_conversation_history(conversation_id)
+    except (OSError, sqlite3.Error):
+        st.warning("Conversation history could not be loaded.")
+    else:
+        if history["messages"]:
+            for message in history["messages"]:
+                st.markdown(f"**{message['role'].title()}**")
+                st.write(message["content"])
+        else:
+            st.info("This conversation has no saved messages yet.")
