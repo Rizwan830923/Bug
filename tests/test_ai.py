@@ -54,8 +54,20 @@ class GeminiConnectionTests(unittest.TestCase):
             api_key="test-key",
             base_url=ai.GEMINI_BASE_URL,
         )
+        messages = client.chat.completions.create.call_args.kwargs["messages"]
+        self.assertEqual(
+            messages,
+            [
+                {"role": "system", "content": ai.SYSTEM_PROMPT},
+                {"role": "user", "content": "Reply with: OK"},
+            ],
+        )
+        self.assertEqual(
+            [message["role"] for message in messages].count("system"),
+            1,
+        )
         client.chat.completions.create.assert_called_once_with(
             model="test-model",
-            messages=[{"role": "user", "content": "Reply with: OK"}],
+            messages=messages,
             max_tokens=5,
         )
