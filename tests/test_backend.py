@@ -1,7 +1,10 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import backend
+import db
 
 
 class ReviewSubmissionTests(unittest.TestCase):
@@ -51,3 +54,41 @@ class ReviewSubmissionTests(unittest.TestCase):
                 backend.review_submission("print('hello')")
 
         review.assert_called_once_with("print('hello')", "")
+
+
+class ConversationHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_directory = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp_directory.name) / "test.sqlite3"
+
+    def tearDown(self):
+        self.temp_directory.cleanup()
+
+    def test_backend_saves_and_returns_user_assistant_exchange(self):
+        result = backend.save_conversation_exchange(
+            "Why does this raise NameError?",
+            "A name may be used before it is defined.",
+            db_path=self.db_path,
+        )
+
+        self.assertTrue(result["conversation_id"])
+        self.assertEqual(
+            [
+                (message["role"], message["content"])
+                for message in result["messages"]
+            ],
+            [
+                ("user", "Why does this raise NameError?"),
+                ("assistant", "A name may be used before it is defined."),
+            ],
+        )
+
+    def test_backend_rejects_empty_exchange_without_persisting_messages(self):
+        with self.assertRaisesRegex(ValueError, "User message is required"):
+            backend.save_conversation_exchange(
+                " ",
+                "Answer",
+                db_path=self.db_path,
+            )
+
+        self.assertFalse(self.db_path.exists())

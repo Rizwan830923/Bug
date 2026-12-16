@@ -106,3 +106,46 @@ class ConversationDatabaseTests(unittest.TestCase):
             connection.close()
 
         self.assertEqual(remaining_messages, 0)
+
+    def test_messages_are_loaded_chronologically_for_their_conversation(self):
+        db.initialize_database(self.db_path)
+        conversation_id = db.create_conversation(self.db_path)
+        other_conversation_id = db.create_conversation(self.db_path)
+
+        db.save_message(conversation_id, "user", "Question", self.db_path)
+        db.save_message(conversation_id, "assistant", "Answer", self.db_path)
+        db.save_message(
+            other_conversation_id, "user", "Another conversation", self.db_path
+        )
+
+        messages = db.load_messages(conversation_id, self.db_path)
+
+        self.assertEqual(
+            [(message["role"], message["content"]) for message in messages],
+            [("user", "Question"), ("assistant", "Answer")],
+        )
+
+    def test_sql_looking_content_is_stored_as_data(self):
+        db.initialize_database(self.db_path)
+        conversation_id = db.create_conversation(self.db_path)
+        sql_looking_text = "'; DROP TABLE messages; --"
+
+        db.save_message(
+            conversation_id,
+            "user",
+            sql_looking_text,
+            self.db_path,
+        )
+        messages = db.load_messages(conversation_id, self.db_path)
+        connection = db.get_connection(self.db_path)
+        try:
+            table_exists = connection.execute(
+                "SELECT COUNT(*) FROM sqlite_master "
+                "WHERE type = 'table' AND name = ?",
+                ("messages",),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
+        self.assertEqual(messages[0]["content"], sql_looking_text)
+        self.assertEqual(table_exists, 1)
