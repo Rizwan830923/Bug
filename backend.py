@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from uuid import UUID
 
 import ai
 import db
@@ -159,4 +160,23 @@ def save_conversation_exchange(
     return {
         "conversation_id": conversation_id,
         "messages": db.load_messages(conversation_id, db_path),
+    }
+
+
+def load_conversation_history(
+    conversation_id: str,
+) -> dict[str, bool | list[dict[str, int | str]]]:
+    """Validate a conversation ID and load its messages chronologically."""
+    if not isinstance(conversation_id, str):
+        raise ValueError("Invalid conversation ID.")
+
+    try:
+        normalized_id = str(UUID(conversation_id))
+    except ValueError as error:
+        raise ValueError("Invalid conversation ID.") from error
+
+    db.initialize_database()
+    return {
+        "success": True,
+        "messages": db.load_messages(normalized_id),
     }

@@ -1,5 +1,7 @@
+import sqlite3
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -73,6 +75,101 @@ class ReviewEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
         review.assert_not_called()
+
+
+class HealthAndHistoryEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api.app)
+
+    def test_health_returns_only_the_documented_public_fields(self):
+        response = self.client.get("/api/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"status": "ok", "service": "bug-hunter-api"},
+        )
+
+    def test_history_returns_backend_messages_in_order(self):
+        conversation_id = str(uuid4())
+        messages = [
+            {
+                "id": 1,
+                "conversation_id": conversation_id,
+                "role": "user",
+                "content": "Question",
+                "created_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": 2,
+                "conversation_id": conversation_id,
+                "role": "assistant",
+                "content": "Answer",
+                "created_at": "2026-01-01T00:00:01+00:00",
+            },
+        ]
+        with patch("backend.db.initialize_database"), patch(
+            "backend.db.load_messages", return_value=messages
+        ) as load:
+            response = self.client.get(f"/api/history/{conversation_id}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"success": True, "messages": messages},
+        )
+        load.assert_called_once_with(conversation_id)
+
+    def test_history_returns_an_empty_list_when_no_messages_exist(self):
+        conversation_id = str(uuid4())
+        with patch("backend.db.initialize_database"), patch(
+            "backend.db.load_messages", return_value=[]
+        ):
+            response = self.client.get(f"/api/history/{conversation_id}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"success": True, "messages": []})
+
+    def test_malformed_conversation_id_returns_client_error(self):
+        with patch("backend.db.initialize_database") as initialize, patch(
+            "backend.db.load_messages"
+        ) as load:
+            response = self.client.get("/api/history/not-a-uuid")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Invalid conversation ID.")
+        initialize.assert_not_called()
+        load.assert_not_called()
+
+    def test_storage_failure_returns_generic_server_error(self):
+        conversation_id = str(uuid4())
+        with patch("backend.db.initialize_database"), patch(
+            "backend.db.load_messages",
+            side_effect=sqlite3.OperationalError("private database details"),
+        ):
+            response = self.client.get(f"/api/history/{conversation_id}")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Conversation history is unavailable."},
+        )
+        self.assertNotIn("private database details", response.text)
+
+    def test_filesystem_failure_returns_generic_server_error(self):
+        conversation_id = str(uuid4())
+        with patch(
+            "backend.db.initialize_database",
+            side_effect=OSError("private filesystem details"),
+        ):
+            response = self.client.get(f"/api/history/{conversation_id}")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Conversation history is unavailable."},
+        )
+        self.assertNotIn("private filesystem details", response.text)
 
 
 if __name__ == "__main__":
