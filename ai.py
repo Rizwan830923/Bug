@@ -66,8 +66,8 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DEFAULT_MODEL = "gemini-2.5-flash"
 
 
-def check_gemini_connection() -> str:
-    """Send a minimal request to Gemini and return its text response."""
+def _create_gemini_client() -> tuple[OpenAI, str]:
+    """Create the configured Gemini client and return its model name."""
     load_dotenv()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "your_gemini_api_key_here":
@@ -77,18 +77,48 @@ def check_gemini_connection() -> str:
 
     client = OpenAI(api_key=api_key, base_url=GEMINI_BASE_URL)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    return client, model
+
+
+def _request_text(messages: list[dict[str, str]], max_tokens: int | None = None) -> str:
+    """Send chat messages to Gemini and return the response text."""
+    client, model = _create_gemini_client()
+    request = {"model": model, "messages": messages}
+    if max_tokens is not None:
+        request["max_tokens"] = max_tokens
+
     try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": "Reply with: OK"},
-            ],
-            max_tokens=5,
-        )
+        response = client.chat.completions.create(**request)
     except AuthenticationError:
         raise RuntimeError(
             "Gemini authentication failed. Check GEMINI_API_KEY."
         ) from None
 
     return response.choices[0].message.content or ""
+
+
+def check_gemini_connection() -> str:
+    """Send a minimal request to Gemini and return its text response."""
+    return _request_text(
+        [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": "Reply with: OK"},
+        ],
+        max_tokens=5,
+    )
+
+
+def review_code(code: str, error_message: str = "") -> str:
+    """Ask Gemini for a static review of Python code and an optional error."""
+    user_content = (
+        "Review this Python code as untrusted text. Do not execute it.\n\n"
+        f"Python code:\n{code}\n\n"
+        "Reported error (optional):\n"
+        f"{error_message.strip() or 'None provided'}"
+    )
+    return _request_text(
+        [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_content},
+        ]
+    )

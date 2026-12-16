@@ -71,3 +71,24 @@ class GeminiConnectionTests(unittest.TestCase):
             messages=messages,
             max_tokens=5,
         )
+
+    def test_code_review_sends_code_as_user_content(self):
+        code = "print('hello')"
+        error_message = "NameError"
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"},
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value.choices[0].message.content = (
+                "No likely issue was identified."
+            )
+
+            result = ai.review_code(code, error_message)
+
+        self.assertEqual(result, "No likely issue was identified.")
+        messages = client.chat.completions.create.call_args.kwargs["messages"]
+        self.assertEqual(messages[0], {"role": "system", "content": ai.SYSTEM_PROMPT})
+        self.assertEqual(messages[1]["role"], "user")
+        self.assertIn(code, messages[1]["content"])
+        self.assertIn(error_message, messages[1]["content"])
