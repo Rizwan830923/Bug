@@ -77,10 +77,20 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health"
 Open `http://127.0.0.1:8000/docs` to show `POST /api/review` and
 `GET /api/history/{conversation_id}`. If a valid key has already been
 configured locally, send the same synthetic TypeError example to
-`POST /api/review`; otherwise show the health response and explain that a
-review request needs Gemini credentials. Never enter or display the key during
-the demo. The review endpoint saves the question and answer, not the submitted
-code or error text.
+`POST /api/review` with this body:
+
+```json
+{
+  "code": "def add_tax(price, rate):\n    return price + rate\n\nadd_tax(\"100\", 0.18)",
+  "error_message": "TypeError: can only concatenate str (not \"float\") to str",
+  "question": "Why does this TypeError happen, and what should I check?"
+}
+```
+
+In Swagger UI, choose **Try it out**, paste the body, and select **Execute**.
+Otherwise show the health response and explain that a review request needs
+Gemini credentials. Never enter or display the key during the demo. The review
+endpoint saves the question and answer, not the submitted code or error text.
 
 ### 4:30–5:30 — Praveen Kumar: safety and verification
 
