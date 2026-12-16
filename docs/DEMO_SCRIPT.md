@@ -1,6 +1,6 @@
 # BUGHUNTER Day 6 Demo Script
 
-**Target length:** 6 minutes  
+**Target length:** 6 minutes
 **Use:** Synthetic examples only. BUG HUNTER reviews text; it never executes,
 compiles, or tests submitted code.
 
