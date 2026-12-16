@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,11 @@ class ReviewSubmissionTests(unittest.TestCase):
             result = backend.review_submission(code, error_message)
 
         self.assertEqual(result, {"success": True, "review": ai_result})
-        review.assert_called_once_with(code, error_message)
+        review.assert_called_once_with(
+            code,
+            error_message,
+            tool_handler=backend.handle_ai_tool_call,
+        )
 
     def test_missing_code_is_rejected_without_calling_ai(self):
         with patch("backend.ai.review_code") as review:
@@ -53,7 +58,11 @@ class ReviewSubmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "AI service unavailable"):
                 backend.review_submission("print('hello')")
 
-        review.assert_called_once_with("print('hello')", "")
+        review.assert_called_once_with(
+            "print('hello')",
+            "",
+            tool_handler=backend.handle_ai_tool_call,
+        )
 
 
 class ConversationHistoryTests(unittest.TestCase):
@@ -92,3 +101,40 @@ class ConversationHistoryTests(unittest.TestCase):
             )
 
         self.assertFalse(self.db_path.exists())
+
+
+class LocateErrorLineToolTests(unittest.TestCase):
+    def test_valid_arguments_map_the_traceback_to_source_text(self):
+        result = backend.handle_ai_tool_call(
+            "locate_error_line",
+            json.dumps(
+                {
+                    "code": "answer = 42\nprint(answer)",
+                    "error_message": '  File "sample.py", line 2, in <module>',
+                }
+            ),
+        )
+
+        self.assertEqual(result["found"], True)
+        self.assertEqual(result["line_number"], 2)
+        self.assertEqual(result["source_line"], "print(answer)")
+
+    def test_unknown_tool_and_malformed_arguments_are_rejected(self):
+        self.assertFalse(
+            backend.handle_ai_tool_call(
+                "save_bug_report",
+                "{}",
+            )["success"]
+        )
+        self.assertFalse(
+            backend.handle_ai_tool_call(
+                "locate_error_line",
+                "{not-json",
+            )["success"]
+        )
+        self.assertFalse(
+            backend.handle_ai_tool_call(
+                "locate_error_line",
+                json.dumps({"code": "print(1)", "extra": "unexpected"}),
+            )["success"]
+        )

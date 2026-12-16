@@ -1,8 +1,11 @@
+import json
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ai
+import backend
 
 
 class GeminiConnectionTests(unittest.TestCase):
@@ -148,3 +151,102 @@ class TracebackLineLocatorTests(unittest.TestCase):
 
         self.assertEqual(len(result["source_line"]), ai.MAX_SOURCE_LINE_LENGTH)
         self.assertTrue(result["truncated"])
+
+
+class TracebackToolFlowTests(unittest.TestCase):
+    @staticmethod
+    def completion(content=None, tool_calls=None):
+        message = SimpleNamespace(content=content, tool_calls=tool_calls)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    @staticmethod
+    def tool_call(code, error_message):
+        function = SimpleNamespace(
+            name="locate_error_line",
+            arguments=json.dumps(
+                {"code": code, "error_message": error_message}
+            ),
+        )
+        return SimpleNamespace(id="call-locate-1", function=function)
+
+    def test_model_can_return_without_calling_the_available_tool(self):
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"},
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value = self.completion(
+                content="No likely issue was identified."
+            )
+
+            result = backend.review_submission("print('hello')")
+
+        self.assertEqual(
+            result,
+            {"success": True, "review": "No likely issue was identified."},
+        )
+        request = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["tools"], [ai.LOCATE_ERROR_LINE_TOOL])
+        self.assertEqual(request["tool_choice"], "auto")
+        client.chat.completions.create.assert_called_once()
+
+    def test_tool_result_is_returned_for_a_matching_line(self):
+        code = "first = 1\nprint(first)"
+        error_message = '  File "sample.py", line 2, in <module>'
+        call = self.tool_call(code, error_message)
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"},
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.side_effect = [
+                self.completion(tool_calls=[call]),
+                self.completion(
+                    content="The traceback points to line 2: `print(first)`."
+                ),
+            ]
+
+            result = backend.review_submission(code, error_message)
+
+        self.assertEqual(
+            result["review"],
+            "The traceback points to line 2: `print(first)`.",
+        )
+        requests = client.chat.completions.create.call_args_list
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0].kwargs["tools"], [ai.LOCATE_ERROR_LINE_TOOL])
+        self.assertNotIn("tools", requests[1].kwargs)
+        tool_message = requests[1].kwargs["messages"][-1]
+        self.assertEqual(tool_message["role"], "tool")
+        self.assertEqual(
+            json.loads(tool_message["content"]),
+            {
+                "found": True,
+                "line_number": 2,
+                "source_line": "print(first)",
+                "truncated": False,
+            },
+        )
+
+    def test_tool_not_found_result_is_returned_for_final_response(self):
+        code = "print('hello')"
+        error_message = '  File "sample.py", line 20, in <module>'
+        call = self.tool_call(code, error_message)
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"},
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.side_effect = [
+                self.completion(tool_calls=[call]),
+                self.completion(
+                    content="No matching source line was found in the submitted code."
+                ),
+            ]
+
+            result = backend.review_submission(code, error_message)
+
+        self.assertIn("No matching source line was found", result["review"])
+        requests = client.chat.completions.create.call_args_list
+        tool_result = json.loads(requests[1].kwargs["messages"][-1]["content"])
+        self.assertFalse(tool_result["found"])

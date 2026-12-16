@@ -1,12 +1,15 @@
 """Shared application and AI workflow for BUG HUNTER."""
 
-from pathlib import Path
+import json
 import re
+from pathlib import Path
 
 import ai
 import db
 
 MAX_CODE_LENGTH = 10_000
+MAX_ERROR_MESSAGE_LENGTH = 10_000
+MAX_TOOL_ARGUMENT_LENGTH = 65_536
 KNOWLEDGE_DIR = Path(__file__).resolve().parent / "docs" / "knowledge"
 KNOWLEDGE_FILES = ("python_errors.md", "debugging_checklist.md")
 CHUNK_SIZE = 500
@@ -77,6 +80,40 @@ def retrieve_relevant_passages(query: str) -> list[dict[str, str | int]]:
     ]
 
 
+def handle_ai_tool_call(name: str, arguments_json: str) -> dict[str, object]:
+    """Validate and execute the single allow-listed text-only AI tool."""
+    if name != "locate_error_line":
+        return {"success": False, "error": "Unsupported tool."}
+    if not isinstance(arguments_json, str):
+        return {"success": False, "error": "Tool arguments must be JSON text."}
+    if len(arguments_json) > MAX_TOOL_ARGUMENT_LENGTH:
+        return {"success": False, "error": "Tool arguments exceed the size limit."}
+
+    try:
+        arguments = json.loads(arguments_json)
+    except (json.JSONDecodeError, RecursionError):
+        return {"success": False, "error": "Tool arguments must be valid JSON."}
+
+    if not isinstance(arguments, dict) or set(arguments) != {
+        "code",
+        "error_message",
+    }:
+        return {"success": False, "error": "Tool arguments are invalid."}
+
+    code = arguments["code"]
+    error_message = arguments["error_message"]
+    if not isinstance(code, str) or not code.strip():
+        return {"success": False, "error": "Python code is required."}
+    if len(code) > MAX_CODE_LENGTH:
+        return {"success": False, "error": "Python code exceeds the size limit."}
+    if not isinstance(error_message, str):
+        return {"success": False, "error": "Error message must be text."}
+    if len(error_message) > MAX_ERROR_MESSAGE_LENGTH:
+        return {"success": False, "error": "Error message exceeds the size limit."}
+
+    return ai.locate_error_line(code, error_message)
+
+
 def review_submission(
     code: str, error_message: str = ""
 ) -> dict[str, bool | str]:
@@ -90,7 +127,11 @@ def review_submission(
     if not isinstance(error_message, str):
         raise ValueError("Error message must be text.")
 
-    review = ai.review_code(code, error_message)
+    review = ai.review_code(
+        code,
+        error_message,
+        tool_handler=handle_ai_tool_call,
+    )
     if not isinstance(review, str) or not review.strip():
         raise RuntimeError("AI returned an empty review.")
 
