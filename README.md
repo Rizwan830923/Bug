@@ -5,6 +5,10 @@ Python code review. It can explain likely causes and corrections, show related
 local debugging guidance, and save question/answer history. Submitted code is
 never executed.
 
+See the [Day 6 workshop demo script](docs/DEMO_SCRIPT.md) for a synthetic
+TypeError walkthrough, local API demonstration, and deployment verification
+checklist.
+
 ## Requirements
 
 - Python 3.11 or later
