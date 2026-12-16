@@ -20,6 +20,33 @@ class GeminiConnectionTests(unittest.TestCase):
 
         client.assert_not_called()
 
+    def test_streamlit_secrets_configure_key_and_model_when_env_is_empty(self):
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "", "GEMINI_MODEL": ""},
+        ), patch(
+            "ai.st.secrets",
+            {
+                "GEMINI_API_KEY": "test-streamlit-secret",
+                "GEMINI_MODEL": "test-model",
+            },
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value.choices[0].message.content = (
+                "OK"
+            )
+
+            result = ai.check_gemini_connection()
+
+        self.assertEqual(result, "OK")
+        client_factory.assert_called_once_with(
+            api_key="test-streamlit-secret",
+            base_url=ai.GEMINI_BASE_URL,
+        )
+        request = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["model"], "test-model")
+        self.assertEqual(request["max_tokens"], 5)
+
     def test_invalid_api_key_fails_without_exposing_provider_error(self):
         class FakeAuthenticationError(Exception):
             pass

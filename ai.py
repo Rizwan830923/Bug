@@ -13,6 +13,8 @@ from openai import (
     OpenAIError,
     RateLimitError,
 )
+import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 
 class AIServiceError(RuntimeError):
@@ -123,14 +125,33 @@ def _create_gemini_client() -> tuple[OpenAI, str]:
     """Create the configured Gemini client and return its model name."""
     load_dotenv()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_gemini_api_key_here":
+    if api_key == "your_gemini_api_key_here":
+        api_key = ""
+    if not api_key:
+        api_key = _streamlit_secret("GEMINI_API_KEY")
+    if not api_key:
         raise AIConfigurationError(
             "Gemini credentials are missing or invalid."
         )
 
     client = OpenAI(api_key=api_key, base_url=GEMINI_BASE_URL)
-    model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    model = os.getenv("GEMINI_MODEL", "").strip()
+    if not model:
+        model = _streamlit_secret("GEMINI_MODEL") or DEFAULT_MODEL
     return client, model
+
+
+def _streamlit_secret(name: str) -> str:
+    """Read an optional string secret without failing outside Streamlit Cloud."""
+    try:
+        value = st.secrets.get(name)
+    except StreamlitSecretNotFoundError:
+        return ""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise AIConfigurationError("AI configuration contains an invalid value.")
+    return value.strip()
 
 
 def _request_completion(
