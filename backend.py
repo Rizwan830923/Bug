@@ -1,11 +1,80 @@
 """Shared application and AI workflow for BUG HUNTER."""
 
 from pathlib import Path
+import re
 
 import ai
 import db
 
 MAX_CODE_LENGTH = 10_000
+KNOWLEDGE_DIR = Path(__file__).resolve().parent / "docs" / "knowledge"
+KNOWLEDGE_FILES = ("python_errors.md", "debugging_checklist.md")
+CHUNK_SIZE = 500
+CHUNK_OVERLAP = 75
+MAX_PASSAGES = 3
+STOP_WORDS = {
+    "a", "about", "after", "again", "all", "also", "am", "an", "and", "any",
+    "are", "as", "at", "be", "because", "before", "being", "but", "by", "can",
+    "could", "do", "does", "for", "from", "had", "has", "have", "how", "i",
+    "if", "in", "into", "is", "it", "its", "may", "might", "more", "most",
+    "no", "not", "of", "on", "or", "our", "should", "so", "some", "such",
+    "than", "that", "the", "their", "then", "there", "these", "they", "this",
+    "those", "through", "to", "under", "up", "was", "we", "were", "what",
+    "when", "where", "which", "while", "who", "why", "will", "with", "would",
+    "you", "your",
+}
+
+
+def chunk_text(
+    text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP
+) -> list[str]:
+    """Split text into deterministic character chunks with overlap."""
+    if not isinstance(text, str):
+        raise ValueError("Document text must be a string.")
+    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:
+        raise ValueError("Chunk size must be positive and overlap smaller than it.")
+    if not text:
+        return []
+
+    step = chunk_size - overlap
+    return [
+        text[start : start + chunk_size]
+        for start in range(0, len(text), step)
+        if text[start : start + chunk_size].strip()
+    ]
+
+
+def _keywords(text: str) -> set[str]:
+    """Return meaningful lowercase words from text."""
+    return {
+        word
+        for word in re.findall(r"[a-z0-9]+", text.lower())
+        if len(word) > 1 and word not in STOP_WORDS
+    }
+
+
+def retrieve_relevant_passages(query: str) -> list[dict[str, str | int]]:
+    """Return up to three locally sourced passages matching query keywords."""
+    if not isinstance(query, str):
+        raise ValueError("Search query must be text.")
+
+    query_words = _keywords(query)
+    if not query_words:
+        return []
+
+    matches = []
+    for source in KNOWLEDGE_FILES:
+        document = (KNOWLEDGE_DIR / source).read_text(encoding="utf-8")
+        for chunk_index, excerpt in enumerate(chunk_text(document)):
+            score = len(query_words & _keywords(excerpt))
+            if score:
+                matches.append((score, source, chunk_index, excerpt))
+
+    matches.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [
+        {"source": source, "excerpt": excerpt, "score": score}
+        for score, source, _, excerpt in matches[:MAX_PASSAGES]
+    ]
 
 
 def review_submission(
