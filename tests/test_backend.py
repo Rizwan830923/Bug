@@ -23,6 +23,32 @@ class ReviewSubmissionTests(unittest.TestCase):
             tool_handler=backend.handle_ai_tool_call,
         )
 
+    def test_optional_question_is_passed_to_ai_review(self):
+        question = "Why is this result unexpected?"
+        with patch(
+            "backend.ai.review_code",
+            return_value="The review is complete.",
+        ) as review:
+            result = backend.review_submission(
+                "print(1)",
+                question=question,
+            )
+
+        self.assertEqual(result["review"], "The review is complete.")
+        review.assert_called_once_with(
+            "print(1)",
+            "",
+            tool_handler=backend.handle_ai_tool_call,
+            question=question,
+        )
+
+    def test_question_size_is_limited_before_calling_ai(self):
+        with patch("backend.ai.review_code") as review:
+            with self.assertRaisesRegex(ValueError, "must not exceed 10000"):
+                backend.review_submission("print(1)", question="x" * 10_001)
+
+        review.assert_not_called()
+
     def test_missing_code_is_rejected_without_calling_ai(self):
         with patch("backend.ai.review_code") as review:
             with self.assertRaisesRegex(ValueError, "Python code is required"):
@@ -63,6 +89,11 @@ class ReviewSubmissionTests(unittest.TestCase):
             "",
             tool_handler=backend.handle_ai_tool_call,
         )
+
+    def test_empty_ai_response_is_reported_as_malformed(self):
+        with patch("backend.ai.review_code", return_value="  "):
+            with self.assertRaises(backend.ai.AIMalformedResponseError):
+                backend.review_submission("print('hello')")
 
 
 class ConversationHistoryTests(unittest.TestCase):

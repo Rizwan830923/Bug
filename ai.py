@@ -6,7 +6,33 @@ import re
 from collections.abc import Callable
 
 from dotenv import load_dotenv
-from openai import AuthenticationError, OpenAI
+from openai import (
+    APITimeoutError,
+    AuthenticationError,
+    OpenAI,
+    OpenAIError,
+    RateLimitError,
+)
+
+
+class AIServiceError(RuntimeError):
+    """Base class for safe, user-presentable AI service failures."""
+
+
+class AIConfigurationError(AIServiceError):
+    """Raised when AI credentials are missing or invalid."""
+
+
+class AIRateLimitError(AIServiceError):
+    """Raised when the AI provider rate-limits a request."""
+
+
+class AITimeoutError(AIServiceError):
+    """Raised when the AI provider does not respond in time."""
+
+
+class AIMalformedResponseError(AIServiceError):
+    """Raised when the AI provider returns an unusable response."""
 
 SYSTEM_PROMPT = """You are Bug Hunter Assistant, the AI code-review helper inside BUG HUNTER.
 
@@ -98,8 +124,8 @@ def _create_gemini_client() -> tuple[OpenAI, str]:
     load_dotenv()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key == "your_gemini_api_key_here":
-        raise RuntimeError(
-            "GEMINI_API_KEY is not configured. Set it in .env or the environment."
+        raise AIConfigurationError(
+            "Gemini credentials are missing or invalid."
         )
 
     client = OpenAI(api_key=api_key, base_url=GEMINI_BASE_URL)
@@ -126,9 +152,53 @@ def _request_completion(
     try:
         return client.chat.completions.create(**request)
     except AuthenticationError:
-        raise RuntimeError(
-            "Gemini authentication failed. Check GEMINI_API_KEY."
+        raise AIConfigurationError(
+            "Gemini credentials are missing or invalid."
         ) from None
+    except RateLimitError:
+        raise AIRateLimitError(
+            "The AI provider is rate limiting requests. Try again shortly."
+        ) from None
+    except APITimeoutError:
+        raise AITimeoutError(
+            "The AI provider timed out. Try again."
+        ) from None
+    except OpenAIError:
+        raise AIServiceError(
+            "The AI provider is temporarily unavailable."
+        ) from None
+
+
+def _completion_message(response):
+    """Return a structurally valid assistant message from a completion."""
+    try:
+        choices = response.choices
+        message = choices[0].message
+    except (AttributeError, IndexError, TypeError):
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable response."
+        ) from None
+
+    if message is None:
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable response."
+        )
+    content = getattr(message, "content", None)
+    if content is not None and not isinstance(content, str):
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable response."
+        )
+    return message
+
+
+def _message_content(message) -> str:
+    """Return non-empty assistant text or raise a safe malformed-response error."""
+    content = getattr(message, "content", None)
+    if not isinstance(content, str) or not content.strip():
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable response."
+        )
+    return content
 
 
 def _request_text(
@@ -136,7 +206,7 @@ def _request_text(
 ) -> str:
     """Send chat messages to Gemini and return the response text."""
     response = _request_completion(messages, max_tokens=max_tokens)
-    return response.choices[0].message.content or ""
+    return _message_content(_completion_message(response))
 
 
 def check_gemini_connection() -> str:
@@ -154,6 +224,7 @@ def review_code(
     code: str,
     error_message: str = "",
     tool_handler: Callable[[str, str], dict[str, object]] | None = None,
+    question: str = "",
 ) -> str:
     """Ask Gemini for a static review of Python code and an optional error."""
     user_content = (
@@ -161,6 +232,8 @@ def review_code(
         f"Python code:\n{code}\n\n"
         "Reported error (optional):\n"
         f"{error_message.strip() or 'None provided'}"
+        "\n\nAdditional question (optional):\n"
+        f"{question.strip() or 'None provided'}"
     )
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -175,20 +248,42 @@ def review_code(
             tool_choice="auto",
         )
 
-    assistant_message = response.choices[0].message
+    assistant_message = _completion_message(response)
     if tool_handler is None:
-        return assistant_message.content or ""
+        return _message_content(assistant_message)
 
-    tool_calls = assistant_message.tool_calls
+    tool_calls = getattr(assistant_message, "tool_calls", None)
     if not tool_calls:
-        return assistant_message.content or ""
+        return _message_content(assistant_message)
+    if not isinstance(tool_calls, list):
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable tool request."
+        )
     if len(tool_calls) != 1:
-        raise RuntimeError("AI requested an unsupported tool call.")
+        raise AIMalformedResponseError(
+            "The AI provider returned an unsupported tool request."
+        )
 
     tool_call = tool_calls[0]
+    try:
+        tool_call_id = tool_call.id
+        tool_name = tool_call.function.name
+        tool_arguments = tool_call.function.arguments
+    except AttributeError:
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable tool request."
+        ) from None
+    if not all(
+        isinstance(value, str) and value
+        for value in (tool_call_id, tool_name, tool_arguments)
+    ):
+        raise AIMalformedResponseError(
+            "The AI provider returned an unusable tool request."
+        )
+
     tool_result = tool_handler(
-        tool_call.function.name,
-        tool_call.function.arguments,
+        tool_name,
+        tool_arguments,
     )
     messages.extend(
         [
@@ -197,24 +292,28 @@ def review_code(
                 "content": assistant_message.content,
                 "tool_calls": [
                     {
-                        "id": tool_call.id,
+                        "id": tool_call_id,
                         "type": "function",
                         "function": {
-                            "name": tool_call.function.name,
-                            "arguments": tool_call.function.arguments,
+                            "name": tool_name,
+                            "arguments": tool_arguments,
                         },
                     }
                 ],
             },
             {
                 "role": "tool",
-                "tool_call_id": tool_call.id,
+                "tool_call_id": tool_call_id,
                 "content": json.dumps(tool_result),
             },
         ]
     )
-    final_response = _request_completion(messages)
-    return final_response.choices[0].message.content or ""
+    final_message = _completion_message(_request_completion(messages))
+    if getattr(final_message, "tool_calls", None):
+        raise AIMalformedResponseError(
+            "The AI provider returned an unsupported follow-up tool request."
+        )
+    return _message_content(final_message)
 
 
 def locate_error_line(

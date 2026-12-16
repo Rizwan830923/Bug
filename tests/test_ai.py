@@ -14,7 +14,7 @@ class GeminiConnectionTests(unittest.TestCase):
             "ai.OpenAI"
         ) as client:
             with self.assertRaisesRegex(
-                RuntimeError, "GEMINI_API_KEY is not configured"
+                ai.AIConfigurationError, "credentials are missing or invalid"
             ):
                 ai.check_gemini_connection()
 
@@ -33,12 +33,46 @@ class GeminiConnectionTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(
-                RuntimeError, "Gemini authentication failed"
+                ai.AIConfigurationError, "credentials are missing or invalid"
             ) as error:
                 ai.check_gemini_connection()
 
         self.assertNotIn("provider details", str(error.exception))
         self.assertNotIn("test-key", str(error.exception))
+
+    def test_rate_limit_is_classified_without_exposing_provider_details(self):
+        class FakeRateLimitError(Exception):
+            pass
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), patch(
+            "ai.OpenAI"
+        ) as client_factory, patch("ai.RateLimitError", FakeRateLimitError):
+            client = client_factory.return_value
+            client.chat.completions.create.side_effect = FakeRateLimitError(
+                "provider quota details"
+            )
+
+            with self.assertRaises(ai.AIRateLimitError) as error:
+                ai.check_gemini_connection()
+
+        self.assertNotIn("provider quota details", str(error.exception))
+
+    def test_timeout_is_classified_without_exposing_provider_details(self):
+        class FakeTimeoutError(Exception):
+            pass
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), patch(
+            "ai.OpenAI"
+        ) as client_factory, patch("ai.APITimeoutError", FakeTimeoutError):
+            client = client_factory.return_value
+            client.chat.completions.create.side_effect = FakeTimeoutError(
+                "private timeout details"
+            )
+
+            with self.assertRaises(ai.AITimeoutError) as error:
+                ai.check_gemini_connection()
+
+        self.assertNotIn("private timeout details", str(error.exception))
 
     def test_successful_response_uses_mocked_gemini_client(self):
         with patch.dict(
@@ -95,6 +129,46 @@ class GeminiConnectionTests(unittest.TestCase):
         self.assertEqual(messages[1]["role"], "user")
         self.assertIn(code, messages[1]["content"])
         self.assertIn(error_message, messages[1]["content"])
+
+    def test_code_review_includes_an_optional_question(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), patch(
+            "ai.OpenAI"
+        ) as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value.choices[0].message.content = (
+                "The code review is complete."
+            )
+
+            result = ai.review_code(
+                "print('hello')",
+                question="Why is this output unexpected?",
+            )
+
+        self.assertEqual(result, "The code review is complete.")
+        prompt = client.chat.completions.create.call_args.kwargs["messages"][1][
+            "content"
+        ]
+        self.assertIn("Why is this output unexpected?", prompt)
+
+
+class MalformedAIResponseTests(unittest.TestCase):
+    def test_completion_without_choices_is_rejected(self):
+        response = SimpleNamespace(choices=[])
+        with patch("ai._request_completion", return_value=response):
+            with self.assertRaises(ai.AIMalformedResponseError):
+                ai.review_code("print('hello')")
+
+    def test_empty_model_text_is_rejected(self):
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="  ", tool_calls=None)
+                )
+            ]
+        )
+        with patch("ai._request_completion", return_value=response):
+            with self.assertRaises(ai.AIMalformedResponseError):
+                ai.review_code("print('hello')")
 
 
 class TracebackLineLocatorTests(unittest.TestCase):

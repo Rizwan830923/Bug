@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from typing import TypedDict
 from uuid import UUID
 
 import ai
@@ -27,6 +28,11 @@ STOP_WORDS = {
     "when", "where", "which", "while", "who", "why", "will", "with", "would",
     "you", "your",
 }
+
+
+class ConversationExchange(TypedDict):
+    conversation_id: str
+    messages: list[dict[str, int | str]]
 
 
 def chunk_text(
@@ -116,7 +122,7 @@ def handle_ai_tool_call(name: str, arguments_json: str) -> dict[str, object]:
 
 
 def review_submission(
-    code: str, error_message: str = ""
+    code: str, error_message: str = "", question: str = ""
 ) -> dict[str, bool | str]:
     """Validate a Python submission and return its AI review."""
     if not isinstance(code, str) or not code.strip():
@@ -127,14 +133,30 @@ def review_submission(
         )
     if not isinstance(error_message, str):
         raise ValueError("Error message must be text.")
+    if not isinstance(question, str):
+        raise ValueError("Question must be text.")
+    if len(question) > MAX_ERROR_MESSAGE_LENGTH:
+        raise ValueError(
+            f"Question must not exceed {MAX_ERROR_MESSAGE_LENGTH} characters."
+        )
 
-    review = ai.review_code(
-        code,
-        error_message,
-        tool_handler=handle_ai_tool_call,
-    )
+    if question:
+        review = ai.review_code(
+            code,
+            error_message,
+            tool_handler=handle_ai_tool_call,
+            question=question,
+        )
+    else:
+        review = ai.review_code(
+            code,
+            error_message,
+            tool_handler=handle_ai_tool_call,
+        )
     if not isinstance(review, str) or not review.strip():
-        raise RuntimeError("AI returned an empty review.")
+        raise ai.AIMalformedResponseError(
+            "The AI provider returned an unusable response."
+        )
 
     return {"success": True, "review": review}
 
@@ -144,7 +166,7 @@ def save_conversation_exchange(
     assistant_message: str,
     conversation_id: str | None = None,
     db_path: str | Path = db.DEFAULT_DB_PATH,
-) -> dict[str, str | list[dict[str, int | str]]]:
+) -> ConversationExchange:
     """Save a chat exchange and return the conversation's message history."""
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("User message is required.")

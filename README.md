@@ -1,6 +1,6 @@
 # BUG HUNTER
 
-BUG HUNTER is a planned AI-assisted static code-review web app for students and beginner developers. The project skeleton is set up, and application behavior is not implemented yet.
+BUG HUNTER is an AI-assisted static code-review web app for students and beginner developers. It reviews submitted Python code without executing it.
 
 ## Technology
 
@@ -37,16 +37,19 @@ BUG HUNTER is a planned AI-assisted static code-review web app for students and 
 
 5. Replace `your_gemini_api_key_here` in `.env` with a valid Gemini API key. Never commit `.env`.
 
-## Run the Placeholder Application
-
-There is no application behavior in this prompt.
+## Run the Application
 
 ```powershell
-python app.py
 python -m streamlit run app.py
 ```
 
-The Streamlit placeholder can be run, but it does not yet display a UI. The FastAPI placeholder will only expose an application object once implemented.
+To run the API locally:
+
+```powershell
+python -m uvicorn api:app --reload
+```
+
+FastAPI's interactive documentation is available at `http://127.0.0.1:8000/docs`. `POST /api/review` returns a static AI review and stores the optional question and response in conversation history, not the submitted code or error text. The conversation ID is returned in the `X-Conversation-ID` response header for use with `GET /api/history/{conversation_id}`. Rate limits return `429`; credential, timeout, and malformed-response failures return safe `503` messages; history save failures return a safe error instead of claiming the exchange was saved.
 
 ## Security and Privacy
 

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+import ai
 import api
 
 
@@ -13,15 +14,23 @@ class ReviewEndpointTests(unittest.TestCase):
         self.client = TestClient(api.app)
 
     def test_valid_request_delegates_to_backend_and_returns_review(self):
+        question = "Why could division fail?"
         with patch(
             "api.backend.review_submission",
             return_value={"success": True, "review": "Possible issue found."},
-        ) as review:
+        ) as review, patch(
+            "api.backend.save_conversation_exchange",
+            return_value={
+                "conversation_id": "test-conversation-id",
+                "messages": [],
+            },
+        ) as save_history:
             response = self.client.post(
                 "/api/review",
                 json={
                     "code": "print(1 / 0)",
                     "error_message": "ZeroDivisionError",
+                    "question": question,
                 },
             )
 
@@ -30,7 +39,16 @@ class ReviewEndpointTests(unittest.TestCase):
             response.json(),
             {"success": True, "review": "Possible issue found."},
         )
-        review.assert_called_once_with("print(1 / 0)", "ZeroDivisionError")
+        review.assert_called_once_with(
+            "print(1 / 0)",
+            "ZeroDivisionError",
+            question=question,
+        )
+        save_history.assert_called_once_with(question, "Possible issue found.")
+        self.assertEqual(
+            response.headers["X-Conversation-ID"],
+            "test-conversation-id",
+        )
 
     def test_invalid_request_returns_client_error_without_backend_call(self):
         with patch("api.backend.review_submission") as review:
@@ -52,7 +70,9 @@ class ReviewEndpointTests(unittest.TestCase):
     def test_ai_failure_returns_generic_service_error(self):
         with patch(
             "api.backend.review_submission",
-            side_effect=RuntimeError("provider response includes sensitive data"),
+            side_effect=ai.AIServiceError(
+                "provider response includes sensitive data"
+            ),
         ):
             response = self.client.post(
                 "/api/review",
@@ -65,6 +85,67 @@ class ReviewEndpointTests(unittest.TestCase):
             {"detail": "AI review is temporarily unavailable."},
         )
         self.assertNotIn("sensitive data", response.text)
+
+    def test_ai_failures_map_to_safe_statuses(self):
+        failures = [
+            (
+                ai.AIRateLimitError("private rate-limit details"),
+                429,
+                "The AI provider is rate limiting requests. Try again shortly.",
+            ),
+            (
+                ai.AIConfigurationError("private credential details"),
+                503,
+                "AI credentials are missing or invalid.",
+            ),
+            (
+                ai.AITimeoutError("private timeout details"),
+                503,
+                "The AI provider timed out. Try again.",
+            ),
+            (
+                ai.AIMalformedResponseError("private model output"),
+                503,
+                "The AI provider returned an unusable response.",
+            ),
+        ]
+        for error, status, message in failures:
+            with self.subTest(error=type(error).__name__), patch(
+                "api.backend.review_submission",
+                side_effect=error,
+            ):
+                response = self.client.post(
+                    "/api/review",
+                    json={"code": "print('hello')"},
+                )
+
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json(), {"detail": message})
+            self.assertNotIn("private", response.text)
+
+    def test_history_save_failure_is_not_reported_as_success(self):
+        with patch(
+            "api.backend.review_submission",
+            return_value={"success": True, "review": "Review is complete."},
+        ), patch(
+            "api.backend.save_conversation_exchange",
+            side_effect=sqlite3.OperationalError("private database details"),
+        ):
+            response = self.client.post(
+                "/api/review",
+                json={"code": "print('hello')"},
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(),
+            {
+                "detail": (
+                    "Review completed, but conversation history could not be saved."
+                )
+            },
+        )
+        self.assertNotIn("private database details", response.text)
 
     def test_extra_request_fields_are_rejected(self):
         with patch("api.backend.review_submission") as review:
