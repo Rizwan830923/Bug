@@ -1,0 +1,61 @@
+import os
+import unittest
+from unittest.mock import patch
+
+import ai
+
+
+class GeminiConnectionTests(unittest.TestCase):
+    def test_missing_api_key_fails_safely(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}), patch(
+            "ai.OpenAI"
+        ) as client:
+            with self.assertRaisesRegex(
+                RuntimeError, "GEMINI_API_KEY is not configured"
+            ):
+                ai.check_gemini_connection()
+
+        client.assert_not_called()
+
+    def test_invalid_api_key_fails_without_exposing_provider_error(self):
+        class FakeAuthenticationError(Exception):
+            pass
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), patch(
+            "ai.OpenAI"
+        ) as client_factory, patch("ai.AuthenticationError", FakeAuthenticationError):
+            client = client_factory.return_value
+            client.chat.completions.create.side_effect = FakeAuthenticationError(
+                "provider details and test-key"
+            )
+
+            with self.assertRaisesRegex(
+                RuntimeError, "Gemini authentication failed"
+            ) as error:
+                ai.check_gemini_connection()
+
+        self.assertNotIn("provider details", str(error.exception))
+        self.assertNotIn("test-key", str(error.exception))
+
+    def test_successful_response_uses_mocked_gemini_client(self):
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"},
+        ), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value.choices[0].message.content = (
+                "OK"
+            )
+
+            result = ai.check_gemini_connection()
+
+        self.assertEqual(result, "OK")
+        client_factory.assert_called_once_with(
+            api_key="test-key",
+            base_url=ai.GEMINI_BASE_URL,
+        )
+        client.chat.completions.create.assert_called_once_with(
+            model="test-model",
+            messages=[{"role": "user", "content": "Reply with: OK"}],
+            max_tokens=5,
+        )
