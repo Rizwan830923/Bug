@@ -1,6 +1,7 @@
 """Gemini client, prompts, and AI calls for BUG HUNTER."""
 
 import os
+import re
 
 from dotenv import load_dotenv
 from openai import AuthenticationError, OpenAI
@@ -64,6 +65,7 @@ STYLE
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DEFAULT_MODEL = "gemini-2.5-flash"
+MAX_SOURCE_LINE_LENGTH = 500
 
 
 def _create_gemini_client() -> tuple[OpenAI, str]:
@@ -122,3 +124,42 @@ def review_code(code: str, error_message: str = "") -> str:
             {"role": "user", "content": user_content},
         ]
     )
+
+
+def locate_error_line(
+    code: str, error_message: str
+) -> dict[str, bool | int | str | None]:
+    """Map the last Python traceback frame to one submitted source line."""
+    not_found = {
+        "found": False,
+        "line_number": None,
+        "source_line": None,
+        "truncated": False,
+    }
+    if not isinstance(code, str) or not isinstance(error_message, str):
+        return not_found
+
+    frame_lines = re.findall(
+        r'^\s*File\s+["\'].*?["\'],\s*line\s+(\d+)(?:,|\s*$)',
+        error_message,
+        re.MULTILINE,
+    )
+    if not frame_lines:
+        return not_found
+
+    try:
+        line_number = int(frame_lines[-1])
+    except ValueError:
+        return not_found
+
+    source_lines = code.splitlines()
+    if line_number < 1 or line_number > len(source_lines):
+        return not_found
+
+    source_line = source_lines[line_number - 1]
+    return {
+        "found": True,
+        "line_number": line_number,
+        "source_line": source_line[:MAX_SOURCE_LINE_LENGTH],
+        "truncated": len(source_line) > MAX_SOURCE_LINE_LENGTH,
+    }
