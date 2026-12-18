@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from openai import (
     APITimeoutError,
     AuthenticationError,
+    BadRequestError,
     OpenAI,
     OpenAIError,
     RateLimitError,
@@ -92,7 +93,7 @@ STYLE
     debugging and BUG HUNTER usage."""
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-4-hydrogen"
 MAX_SOURCE_LINE_LENGTH = 500
 LOCATE_ERROR_LINE_TOOL = {
     "type": "function",
@@ -172,6 +173,16 @@ def _request_completion(
 
     try:
         return client.chat.completions.create(**request)
+    except BadRequestError as error:
+        body = getattr(error, "body", None)
+        message = str(body or error).lower()
+        if "api key" in message or "api_key" in message or "invalid_argument" in message:
+            raise AIConfigurationError(
+                "Gemini credentials are missing or invalid."
+            ) from None
+        raise AIServiceError(
+            "The AI provider is temporarily unavailable."
+        ) from None
     except AuthenticationError:
         raise AIConfigurationError(
             "Gemini credentials are missing or invalid."

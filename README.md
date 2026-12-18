@@ -40,7 +40,7 @@ Gemini key. Keep `.env` local; never commit or share it.
 Copy-Item .env.example .env
 ```
 
-`GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`.
+`GEMINI_MODEL` is optional and defaults to `gemini-4-hydrogen`.
 
 ## Run Streamlit
 
@@ -137,7 +137,7 @@ The AI and API tests use mocks; they do not require a live Gemini key.
 
    ```toml
    GEMINI_API_KEY = "replace-with-your-gemini-key"
-   GEMINI_MODEL = "gemini-2.5-flash"
+   GEMINI_MODEL = "gemini-4-hydrogen"
    ```
 
 4. Save the settings and deploy/reboot the app. The app reads Streamlit

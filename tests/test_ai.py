@@ -20,6 +20,21 @@ class GeminiConnectionTests(unittest.TestCase):
 
         client.assert_not_called()
 
+    def test_default_model_is_used_when_no_model_is_configured(self):
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": ""},
+        ), patch("ai.st.secrets", {}), patch("ai.OpenAI") as client_factory:
+            client = client_factory.return_value
+            client.chat.completions.create.return_value.choices[0].message.content = (
+                "OK"
+            )
+
+            ai.check_gemini_connection()
+
+        request = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["model"], ai.DEFAULT_MODEL)
+
     def test_streamlit_secrets_configure_key_and_model_when_env_is_empty(self):
         with patch.dict(
             os.environ,

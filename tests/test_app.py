@@ -24,7 +24,7 @@ class StreamlitFormTests(unittest.TestCase):
             },
         )
         self.assertIn("Submitted code is not executed", app.warning[0].value)
-        self.assertEqual(app.button[0].label, "Submit")
+        self.assertEqual(app.button[0].label, "Detect Bug")
 
 
 class StreamlitReviewTests(unittest.TestCase):
@@ -65,8 +65,6 @@ class StreamlitReviewTests(unittest.TestCase):
                 self.assertNotIn("private", app.error[0].value)
 
     def test_successful_review_confirms_history_only_after_save(self):
-        app = AppTest.from_file(str(self.app_path)).run()
-        app.text_area[0].set_value("print('hello')")
         spinner_messages = []
 
         @contextmanager
@@ -117,6 +115,8 @@ class StreamlitReviewTests(unittest.TestCase):
                 ],
             },
         ) as load_history:
+            app = AppTest.from_file(str(self.app_path)).run()
+            app.text_area[0].set_value("print('hello')")
             app.button[0].click().run()
 
         self.assertIn(
